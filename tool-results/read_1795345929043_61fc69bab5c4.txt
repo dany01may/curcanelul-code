@@ -1,0 +1,675 @@
+     1→"use client";
+     2→
+     3→import Image from "next/image";
+     4→import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+     5→import useEmblaCarousel from "embla-carousel-react";
+     6→import { motion } from "framer-motion";
+     7→import {
+     8→  Beef,
+     9→  CakeSlice,
+    10→  ChevronLeft,
+    11→  ChevronRight,
+    12→  Clock,
+    13→  Coffee,
+    14→  CookingPot,
+    15→  Croissant,
+    16→  Drumstick,
+    17→  Flame,
+    18→  Hand,
+    19→  IceCreamBowl,
+    20→  LayoutGrid,
+    21→  Phone,
+    22→  Pizza,
+    23→  Salad,
+    24→  Sandwich,
+    25→  Soup,
+    26→  UtensilsCrossed,
+    27→  Wheat,
+    28→  X,
+    29→  type LucideIcon,
+    30→} from "lucide-react";
+    31→import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+    32→import { SectionHeading } from "./section-heading";
+    33→import {
+    34→  DEFAULT_CONTENT,
+    35→  type GeneralContent,
+    36→  type MenuContent,
+    37→  type MenuItem,
+    38→} from "@/lib/site-content";
+    39→import { cn } from "@/lib/utils";
+    40→
+    41→/** Preparat + numele categoriei din care face parte */
+    42→type Dish = MenuItem & { category: string };
+    43→
+    44→const ICON_BY_NAME: Record<string, LucideIcon> = {
+    45→  Salad,
+    46→  Soup,
+    47→  Drumstick,
+    48→  CakeSlice,
+    49→  Beef,
+    50→  Sandwich,
+    51→  CookingPot,
+    52→  Croissant,
+    53→  Coffee,
+    54→  IceCreamBowl,
+    55→  Pizza,
+    56→  Wheat,
+    57→};
+    58→
+    59→type MenuView = "grid" | "swipe";
+    60→
+    61→const VIEW_OPTIONS: { key: MenuView; label: string; icon: LucideIcon }[] = [
+    62→  { key: "grid", label: "Grilă", icon: LayoutGrid },
+    63→  { key: "swipe", label: "Swipe", icon: Hand },
+    64→];
+    65→
+    66→function priceLabel(price: string) {
+    67→  return price.trim().length > 0 ? price : "—";
+    68→}
+    69→
+    70→export function MenuSection({
+    71→  content = DEFAULT_CONTENT.menu,
+    72→  general = DEFAULT_CONTENT.general,
+    73→}: {
+    74→  content?: MenuContent;
+    75→  general?: GeneralContent;
+    76→}) {
+    77→  const [view, setView] = useState<MenuView>("grid");
+    78→  const [category, setCategory] = useState<string>("Toate");
+    79→  // Fereastra cu detalii preparat (modal)
+    80→  const [selectedDish, setSelectedDish] = useState<Dish | null>(null);
+    81→  // punctul de start al apăsării — ca să distingem click-ul de gestul de swipe
+    82→  const pressPointRef = useRef<{ x: number; y: number } | null>(null);
+    83→
+    84→  // Flatten: toate preparatele, cu numele categoriei atașat
+    85→  const dishes = useMemo<Dish[]>(
+    86→    () =>
+    87→      content.categories.flatMap((cat) =>
+    88→        cat.items.map((item) => ({ ...item, category: cat.name }))
+    89→      ),
+    90→    [content]
+    91→  );
+    92→
+    93→  const categoryFilters = useMemo(
+    94→    () => ["Toate", ...content.categories.map((c) => c.name)],
+    95→    [content]
+    96→  );
+    97→
+    98→  // Iconițele per categorie — map direct (nume categorie → componentă iconiță)
+    99→  const iconByCategory = useMemo(() => {
+   100→    const map: Record<string, LucideIcon> = {};
+   101→    for (const cat of content.categories) {
+   102→      map[cat.name] = ICON_BY_NAME[cat.icon] ?? UtensilsCrossed;
+   103→    }
+   104→    return map;
+   105→  }, [content]);
+   106→
+   107→  const filtered = useMemo(
+   108→    () =>
+   109→      category === "Toate"
+   110→        ? dishes
+   111→        : dishes.filter((d) => d.category === category),
+   112→    [category, dishes]
+   113→  );
+   114→
+   115→  const countFor = useCallback(
+   116→    (c: string) =>
+   117→      c === "Toate" ? dishes.length : dishes.filter((d) => d.category === c).length,
+   118→    [dishes]
+   119→  );
+   120→
+   121→  const openDish = useCallback((dish: Dish) => {
+   122→    setSelectedDish(dish);
+   123→  }, []);
+   124→
+   125→  // ——— Caruselul (vizualizarea „swipe") ———
+   126→  const [emblaRef, api] = useEmblaCarousel({
+   127→    loop: true,
+   128→    align: "center",
+   129→    skipSnaps: false,
+   130→  });
+   131→  const [selectedIndex, setSelectedIndex] = useState(0);
+   132→  const pausedRef = useRef(false);
+   133→  const interactedRef = useRef(false);
+   134→  const [hintVisible, setHintVisible] = useState(true);
+   135→
+   136→  const onSelect = useCallback(() => {
+   137→    if (!api) return;
+   138→    setSelectedIndex(api.selectedScrollSnap());
+   139→  }, [api]);
+   140→
+   141→  useEffect(() => {
+   142→    if (!api) return;
+   143→    // starea initiala (index 0) corespunde snap-ului de start al caruselului
+   144→    api.on("select", onSelect);
+   145→    api.on("reInit", onSelect);
+   146→    return () => {
+   147→      api.off("select", onSelect);
+   148→    };
+   149→  }, [api, onSelect]);
+   150→
+   151→  // Caruselul se reinițializează când se schimbă filtrul de categorii;
+   152→  // evenimentul „reInit" (la care suntem abonați) actualizează indexul selectat
+   153→  useEffect(() => {
+   154→    if (!api) return;
+   155→    api.reInit();
+   156→  }, [api, filtered]);
+   157→
+   158→  // Autoplay — se oprește la hover / touch și la prima interacțiune a utilizatorului
+   159→  useEffect(() => {
+   160→    if (!api) return;
+   161→    const interval = setInterval(() => {
+   162→      if (!pausedRef.current) api.scrollNext();
+   163→    }, 4200);
+   164→    return () => clearInterval(interval);
+   165→  }, [api]);
+   166→
+   167→  const markInteracted = useCallback(() => {
+   168→    interactedRef.current = true;
+   169→    setHintVisible(false);
+   170→  }, []);
+   171→
+   172→  const scrollPrev = useCallback(() => {
+   173→    markInteracted();
+   174→    api?.scrollPrev();
+   175→  }, [api, markInteracted]);
+   176→
+   177→  const scrollNext = useCallback(() => {
+   178→    markInteracted();
+   179→    api?.scrollNext();
+   180→  }, [api, markInteracted]);
+   181→
+   182→  const scrollTo = useCallback(
+   183→    (index: number) => {
+   184→      markInteracted();
+   185→      api?.scrollTo(index);
+   186→    },
+   187→    [api, markInteracted]
+   188→  );
+   189→
+   190→  // Distanța circulară pentru efectul de adâncime (cardurile active sunt mai mari)
+   191→  const loopDistance = (i: number) => {
+   192→    const n = filtered.length;
+   193→    const d = Math.abs(i - selectedIndex);
+   194→    return Math.min(d, n - d);
+   195→  };
+   196→
+   197→  const SelectedIcon = selectedDish
+   198→    ? (iconByCategory[selectedDish.category] ?? UtensilsCrossed)
+   199→    : null;
+   200→
+   201→  return (
+   202→    <section
+   203→      id="meniu"
+   204→      className="relative scroll-mt-40 overflow-hidden py-20 sm:py-24 lg:scroll-mt-48"
+   205→    >
+   206→      {/* Glow decorativ */}
+   207→      <div className="glow-warm animate-glow-pulse absolute left-1/2 top-16 size-[34rem] -translate-x-1/2 rounded-full" />
+   208→
+   209→      <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+   210→        <SectionHeading
+   211→          eyebrow={content.eyebrow}
+   212→          title={content.title}
+   213→          accent={content.accent}
+   214→          subtitle={content.subtitle}
+   215→        />
+   216→
+   217→        {/* Comutator vizualizare — stil aplicație (Grilă / Swipe) */}
+   218→        <motion.div
+   219→          initial={{ opacity: 0, y: 16 }}
+   220→          whileInView={{ opacity: 1, y: 0 }}
+   221→          viewport={{ once: true }}
+   222→          transition={{ duration: 0.5, ease: "easeOut" }}
+   223→          className="mt-8 flex justify-center"
+   224→        >
+   225→          <div
+   226→            className="glass inline-flex items-center rounded-full p-1.5"
+   227→            role="tablist"
+   228→            aria-label="Mod de afișare al meniului"
+   229→          >
+   230→            {VIEW_OPTIONS.map((option) => {
+   231→              const active = view === option.key;
+   232→              const Icon = option.icon;
+   233→              return (
+   234→                <button
+   235→                  key={option.key}
+   236→                  role="tab"
+   237→                  aria-selected={active}
+   238→                  onClick={() => setView(option.key)}
+   239→                  className={cn(
+   240→                    "relative inline-flex min-h-10 items-center rounded-full px-6 text-sm font-bold transition-colors sm:px-7",
+   241→                    active
+   242→                      ? "text-primary-foreground"
+   243→                      : "text-muted-foreground hover:text-foreground"
+   244→                  )}
+   245→                >
+   246→                  {active && (
+   247→                    <motion.span
+   248→                      layoutId="menu-view-pill"
+   249→                      transition={{
+   250→                        type: "spring",
+   251→                        bounce: 0.25,
+   252→                        duration: 0.5,
+   253→                      }}
+   254→                      className="absolute inset-0 rounded-full bg-primary shadow-lg shadow-primary/40"
+   255→                    />
+   256→                  )}
+   257→                  <span className="relative z-10 inline-flex items-center gap-2">
+   258→                    <Icon className="size-4" aria-hidden />
+   259→                    {option.label}
+   260→                  </span>
+   261→                </button>
+   262→              );
+   263→            })}
+   264→          </div>
+   265→        </motion.div>
+   266→
+   267→        {/* Filtre pe categorii */}
+   268→        <motion.div
+   269→          initial={{ opacity: 0, y: 16 }}
+   270→          whileInView={{ opacity: 1, y: 0 }}
+   271→          viewport={{ once: true }}
+   272→          transition={{ duration: 0.5, delay: 0.08, ease: "easeOut" }}
+   273→          className="mt-5 -mx-4 overflow-x-auto px-4 pb-1 [scrollbar-width:none] sm:mx-0 sm:flex sm:justify-center sm:overflow-visible sm:px-0 sm:pb-0 [&::-webkit-scrollbar]:hidden"
+   274→        >
+   275→          <div className="flex w-max gap-2 sm:w-auto sm:flex-wrap sm:justify-center">
+   276→            {categoryFilters.map((c) => {
+   277→              const active = category === c;
+   278→              const Icon = c === "Toate" ? null : (iconByCategory[c] ?? UtensilsCrossed);
+   279→              return (
+   280→                <button
+   281→                  key={c}
+   282→                  onClick={() => setCategory(c)}
+   283→                  aria-pressed={active}
+   284→                  className={cn(
+   285→                    "inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border px-4 text-xs font-semibold transition-all active:scale-95 sm:px-5 sm:text-sm",
+   286→                    active
+   287→                      ? "border-primary bg-primary text-primary-foreground shadow-lg shadow-primary/30"
+   288→                      : "border-border/60 bg-card/70 text-muted-foreground hover:border-primary/40 hover:text-foreground"
+   289→                  )}
+   290→                >
+   291→                  {Icon && <Icon className="size-3.5" aria-hidden />}
+   292→                  {c}
+   293→                  <span
+   294→                    className={cn(
+   295→                      "rounded-full px-1.5 py-0.5 text-[10px] font-bold",
+   296→                      active
+   297→                        ? "bg-primary-foreground/20"
+   298→                        : "bg-foreground/10 text-foreground/70"
+   299→                    )}
+   300→                  >
+   301→                    {countFor(c)}
+   302→                  </span>
+   303→                </button>
+   304→              );
+   305→            })}
+   306→          </div>
+   307→        </motion.div>
+   308→
+   309→        {view === "grid" ? (
+   310→          /* ——— Vizualizarea GRILĂ ——— */
+   311→          <div
+   312→            key={`grid-${category}`}
+   313→            className="mt-8 grid grid-cols-2 gap-3 sm:mt-10 sm:gap-5 md:grid-cols-3 xl:grid-cols-4"
+   314→            role="list"
+   315→            aria-label="Preparate în grilă"
+   316→          >
+   317→            {filtered.map((dish, i) => (
+   318→              <GridCard
+   319→                key={dish.id}
+   320→                dish={dish}
+   321→                index={i}
+   322→                categoryIcon={iconByCategory[dish.category] ?? UtensilsCrossed}
+   323→                onOpen={() => openDish(dish)}
+   324→              />
+   325→            ))}
+   326→          </div>
+   327→        ) : (
+   328→          /* ——— Vizualizarea SWIPE (carusel) ——— */
+   329→          <motion.div
+   330→            initial={{ opacity: 0, y: 32 }}
+   331→            animate={{ opacity: 1, y: 0 }}
+   332→            transition={{ duration: 0.6, ease: "easeOut" }}
+   333→            className="relative mt-10"
+   334→            onMouseEnter={() => (pausedRef.current = true)}
+   335→            onMouseLeave={() => (pausedRef.current = false)}
+   336→          >
+   337→            <div
+   338→              className="cursor-grab select-none overflow-hidden py-4 active:cursor-grabbing"
+   339→              ref={emblaRef}
+   340→              onTouchStart={markInteracted}
+   341→              role="region"
+   342→              aria-roledescription="carusel"
+   343→              aria-label="Carusel cu preparate din meniu"
+   344→            >
+   345→              <div className="-ml-4 flex">
+   346→                {filtered.map((dish, i) => {
+   347→                  const dist = loopDistance(i);
+   348→                  const scale = dist === 0 ? 1 : dist === 1 ? 0.94 : 0.88;
+   349→                  const opacity = dist === 0 ? 1 : dist === 1 ? 0.72 : 0.45;
+   350→                  const CategoryIcon = iconByCategory[dish.category] ?? UtensilsCrossed;
+   351→
+   352→                  return (
+   353→                    <div
+   354→                      key={dish.id}
+   355→                      role="group"
+   356→                      aria-roledescription="slide"
+   357→                      aria-label={`${i + 1} din ${filtered.length}: ${dish.name}`}
+   358→                      className="min-w-0 shrink-0 grow-0 basis-[86%] pl-4 sm:basis-[55%] md:basis-[42%] lg:basis-[30%] xl:basis-[24%]"
+   359→                    >
+   360→                      <article
+   361→                        onClick={(e) => {
+   362→                          // ignorăm "click"-ul care vine după un gest de swipe
+   363→                          const start = pressPointRef.current;
+   364→                          pressPointRef.current = null;
+   365→                          if (start) {
+   366→                            const dist = Math.hypot(
+   367→                              e.clientX - start.x,
+   368→                              e.clientY - start.y
+   369→                            );
+   370→                            if (dist > 8) return;
+   371→                          }
+   372→                          openDish(dish);
+   373→                        }}
+   374→                        onPointerDown={(e) => {
+   375→                          pressPointRef.current = { x: e.clientX, y: e.clientY };
+   376→                        }}
+   377→                        onKeyDown={(e) => {
+   378→                          if (e.key === "Enter" || e.key === " ") {
+   379→                            e.preventDefault();
+   380→                            openDish(dish);
+   381→                          }
+   382→                        }}
+   383→                        tabIndex={0}
+   384→                        aria-label={`${dish.name} — apasă pentru detalii și comandă`}
+   385→                        className="cursor-pointer overflow-hidden rounded-3xl border border-border/60 bg-card shadow-xl transition-all duration-300 ease-out focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none hover:border-primary/50"
+   386→                        style={{ transform: `scale(${scale})`, opacity }}
+   387→                      >
+   388→                        <div className="relative h-52 sm:h-48">
+   389→                          <Image
+   390→                            src={dish.image}
+   391→                            alt={dish.name}
+   392→                            fill
+   393→                            sizes="(max-width: 640px) 82vw, 24vw"
+   394→                            className="object-cover"
+   395→                            draggable={false}
+   396→                          />
+   397→                          <div className="absolute inset-0 bg-gradient-to-t from-card/90 via-transparent to-transparent" />
+   398→                          <span className="glass absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold">
+   399→                            <CategoryIcon className="size-3.5 text-primary" />
+   400→                            {dish.category}
+   401→                          </span>
+   402→                          {dish.popular && (
+   403→                            <span className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-orange-500 to-red-500 px-3 py-1.5 text-[11px] font-bold text-white shadow-lg">
+   404→                              <Flame className="size-3.5" />
+   405→                              Popular
+   406→                            </span>
+   407→                          )}
+   408→                        </div>
+   409→
+   410→                        <div className="p-5">
+   411→                          <h3 className="font-display text-lg font-bold leading-snug sm:text-xl">
+   412→                            {dish.name}
+   413→                          </h3>
+   414→                          <p className="mt-2 line-clamp-2 min-h-10 text-sm leading-relaxed text-muted-foreground">
+   415→                            {dish.description}
+   416→                          </p>
+   417→                          <div className="mt-4 flex items-center justify-between gap-3 border-t border-border/60 pt-4">
+   418→                            <span className="text-xl font-extrabold text-accent">
+   419→                              {priceLabel(dish.price)}
+   420→                              <span className="ml-1 text-xs font-semibold uppercase text-foreground/60">
+   421→                                lei
+   422→                              </span>
+   423→                            </span>
+   424→                            <button
+   425→                              type="button"
+   426→                              onClick={() => openDish(dish)}
+   427→                              className="inline-flex min-h-11 items-center justify-center rounded-2xl bg-secondary px-5 text-sm font-bold text-foreground/85 transition-colors hover:bg-primary hover:text-primary-foreground active:scale-95"
+   428→                              aria-label={`Detalii și comandă: ${dish.name}`}
+   429→                            >
+   430→                              Îl vreau
+   431→                            </button>
+   432→                          </div>
+   433→                        </div>
+   434→                      </article>
+   435→                    </div>
+   436→                  );
+   437→                })}
+   438→              </div>
+   439→            </div>
+   440→
+   441→            {/* Buton navigare stânga — doar desktop (pe mobil se glisează cu degetul) */}
+   442→            <button
+   443→              onClick={scrollPrev}
+   444→              aria-label="Preparatul anterior"
+   445→              className="glass absolute -left-1 top-1/2 z-10 hidden -translate-y-1/2 items-center justify-center rounded-full transition-all hover:scale-110 hover:border-primary/60 sm:flex sm:-left-3 sm:size-12"
+   446→            >
+   447→              <ChevronLeft className="size-5" />
+   448→            </button>
+   449→
+   450→            {/* Buton navigare dreapta — doar desktop */}
+   451→            <button
+   452→              onClick={scrollNext}
+   453→              aria-label="Preparatul următor"
+   454→              className="glass absolute -right-1 top-1/2 z-10 hidden -translate-y-1/2 items-center justify-center rounded-full transition-all hover:scale-110 hover:border-primary/60 sm:flex sm:-right-3 sm:size-12"
+   455→            >
+   456→              <ChevronRight className="size-5" />
+   457→            </button>
+   458→
+   459→            {/* Buline de navigare */}
+   460→            <div
+   461→              className="mt-6 flex items-center justify-center gap-2"
+   462→              role="tablist"
+   463→              aria-label="Alege preparatul"
+   464→            >
+   465→              {filtered.map((dish, i) => (
+   466→                <button
+   467→                  key={dish.id}
+   468→                  role="tab"
+   469→                  aria-selected={i === selectedIndex}
+   470→                  aria-label={dish.name}
+   471→                  onClick={() => scrollTo(i)}
+   472→                  className={cn(
+   473→                    "h-3 rounded-full transition-all duration-300 sm:h-2.5",
+   474→                    i === selectedIndex
+   475→                      ? "w-8 bg-primary shadow-md shadow-primary/40 sm:w-7"
+   476→                      : "w-3 bg-foreground/25 hover:bg-foreground/45 sm:w-2.5"
+   477→                  )}
+   478→                />
+   479→              ))}
+   480→            </div>
+   481→
+   482→            {/* Indicația de swipe */}
+   483→            <div
+   484→              className={cn(
+   485→                "mt-6 flex items-center justify-center gap-3 text-xs font-medium text-muted-foreground transition-opacity duration-500 sm:mt-8 sm:text-sm",
+   486→                hintVisible ? "opacity-100" : "opacity-30"
+   487→              )}
+   488→            >
+   489→              <motion.span
+   490→                animate={{ x: [0, -10, 0, 10, 0] }}
+   491→                transition={{
+   492→                  duration: 2.2,
+   493→                  repeat: Infinity,
+   494→                  ease: "easeInOut",
+   495→                }}
+   496→                className="flex size-10 items-center justify-center rounded-full border border-border bg-card"
+   497→              >
+   498→                <Hand className="size-5 text-primary" />
+   499→              </motion.span>
+   500→              <span>
+   501→                Glisează <span className="text-primary font-bold">stânga</span>{" "}
+   502→                sau <span className="text-primary font-bold">dreapta</span>{" "}
+   503→                pentru mai multe preparate
+   504→              </span>
+   505→            </div>
+   506→          </motion.div>
+   507→        )}
+   508→      </div>
+   509→
+   510→      {/* ——— Fereastra cu detalii preparat ——— */}
+   511→      <Dialog
+   512→        open={!!selectedDish}
+   513→        onOpenChange={(open) => {
+   514→          if (!open) setSelectedDish(null);
+   515→        }}
+   516→      >
+   517→        <DialogContent
+   518→          showCloseButton={false}
+   519→          className="max-h-[92vh] w-full max-w-[calc(100%-1.5rem)] gap-0 overflow-y-auto rounded-3xl p-0 sm:max-w-md"
+   520→        >
+   521→          {selectedDish && (
+   522→            <div className="flex flex-col">
+   523→              <div className="relative aspect-[16/10] w-full shrink-0">
+   524→                <Image
+   525→                  src={selectedDish.image}
+   526→                  alt={selectedDish.name}
+   527→                  fill
+   528→                  sizes="(max-width: 640px) 92vw, 448px"
+   529→                  className="object-cover"
+   530→                />
+   531→                <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-black/10" />
+   532→
+   533→                <DialogClose
+   534→                  aria-label="Închide fereastra"
+   535→                  className="absolute right-3 top-3 z-10 flex size-9 items-center justify-center rounded-full bg-black/45 text-white transition-colors hover:bg-black/65 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none"
+   536→                >
+   537→                  <X className="size-4" />
+   538→                </DialogClose>
+   539→
+   540→                <span className="glass absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold">
+   541→                  {SelectedIcon && <SelectedIcon className="size-3.5 text-primary" />}
+   542→                  {selectedDish.category}
+   543→                </span>
+   544→                {selectedDish.popular && (
+   545→                  <span className="absolute bottom-3 right-3 inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-orange-500 to-red-500 px-3 py-1.5 text-[11px] font-bold text-white shadow-lg">
+   546→                    <Flame className="size-3.5" />
+   547→                    Popular
+   548→                  </span>
+   549→                )}
+   550→              </div>
+   551→
+   552→              <div className="p-5 sm:p-6">
+   553→                <DialogTitle className="font-display text-2xl font-bold leading-tight">
+   554→                  {selectedDish.name}
+   555→                </DialogTitle>
+   556→                <DialogDescription className="mt-2 text-sm leading-relaxed">
+   557→                  {selectedDish.description}
+   558→                </DialogDescription>
+   559→
+   560→                <div className="mt-4 flex items-center gap-2 text-xs font-medium text-muted-foreground">
+   561→                  <Clock className="size-4 shrink-0 text-primary" />
+   562→                  Se comandă telefonic, în timpul programului de funcționare.
+   563→                </div>
+   564→
+   565→                <div className="mt-5 flex items-end justify-between border-t border-border/60 pt-4">
+   566→                  <span className="text-3xl font-extrabold text-accent">
+   567→                    {priceLabel(selectedDish.price)}
+   568→                    <span className="ml-1 text-sm font-semibold uppercase text-foreground/60">
+   569→                      lei
+   570→                    </span>
+   571→                  </span>
+   572→                  <span className="text-xs text-muted-foreground">
+   573→                    Preț pe porție
+   574→                  </span>
+   575→                </div>
+   576→
+   577→                <a
+   578→                  href={`tel:${general.phone.replace(/\s/g, "")}`}
+   579→                  className="mt-4 flex h-14 w-full items-center justify-center gap-2.5 rounded-2xl bg-gradient-to-r from-amber-400 via-orange-500 to-red-500 text-base font-bold text-white shadow-lg shadow-orange-500/30 transition-transform hover:scale-[1.02] active:scale-95"
+   580→                >
+   581→                  <Phone className="size-5" />
+   582→                  Sună pentru comandă — {general.phone}
+   583→                </a>
+   584→                <p className="mt-2.5 text-center text-[11px] leading-relaxed text-muted-foreground">
+   585→                  Atinge butonul ca să suni direct. Preparatele se pot schimba
+   586→                  zilnic — întreabă-ne de disponibilitate.
+   587→                </p>
+   588→              </div>
+   589→            </div>
+   590→          )}
+   591→        </DialogContent>
+   592→      </Dialog>
+   593→    </section>
+   594→  );
+   595→}
+   596→
+   597→/* Card compact pentru vizualizarea în grilă — click deschide fereastra cu detalii */
+   598→function GridCard({
+   599→  dish,
+   600→  index,
+   601→  categoryIcon: CategoryIcon,
+   602→  onOpen,
+   603→}: {
+   604→  dish: Dish;
+   605→  index: number;
+   606→  categoryIcon: LucideIcon;
+   607→  onOpen: () => void;
+   608→}) {
+   609→  return (
+   610→    <motion.article
+   611→      role="listitem"
+   612→      initial={{ opacity: 0, y: 18 }}
+   613→      whileInView={{ opacity: 1, y: 0 }}
+   614→      viewport={{ once: true }}
+   615→      transition={{ duration: 0.45, delay: index * 0.04, ease: "easeOut" }}
+   616→      onClick={onOpen}
+   617→      onKeyDown={(e) => {
+   618→        if (e.key === "Enter" || e.key === " ") {
+   619→          e.preventDefault();
+   620→          onOpen();
+   621→        }
+   622→      }}
+   623→      tabIndex={0}
+   624→      aria-label={`${dish.name} — apasă pentru detalii și comandă`}
+   625→      className="group flex h-full cursor-pointer flex-col overflow-hidden rounded-2xl border border-border/60 bg-card shadow-lg transition-all hover:border-primary/50 hover:shadow-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:rounded-3xl"
+   626→    >
+   627→      <div className="relative h-32 sm:h-40 md:h-44">
+   628→        <Image
+   629→          src={dish.image}
+   630→          alt={dish.name}
+   631→          fill
+   632→          sizes="(max-width: 768px) 50vw, 25vw"
+   633→          className="object-cover transition-transform duration-500 group-hover:scale-105"
+   634→        />
+   635→        <div className="absolute inset-0 bg-gradient-to-t from-card/90 via-transparent to-transparent" />
+   636→        <span className="glass absolute left-2 top-2 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-semibold sm:left-3 sm:top-3 sm:px-3 sm:py-1.5 sm:text-[11px]">
+   637→          <CategoryIcon className="size-3 text-primary sm:size-3.5" />
+   638→          {dish.category}
+   639→        </span>
+   640→        {dish.popular && (
+   641→          <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-orange-500 to-red-500 px-2.5 py-1 text-[10px] font-bold text-white shadow-lg sm:right-3 sm:top-3 sm:px-3 sm:py-1.5 sm:text-[11px]">
+   642→            <Flame className="size-3 sm:size-3.5" />
+   643→            Popular
+   644→          </span>
+   645→        )}
+   646→      </div>
+   647→
+   648→      <div className="flex flex-1 flex-col p-3 sm:p-5">
+   649→        <h3 className="font-display text-sm font-bold leading-snug sm:text-lg">
+   650→          {dish.name}
+   651→        </h3>
+   652→        <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground sm:mt-2 sm:min-h-10 sm:text-sm">
+   653→          {dish.description}
+   654→        </p>
+   655→        <div className="mt-3 flex items-center justify-between gap-2 border-t border-border/60 pt-3 sm:mt-4 sm:pt-4">
+   656→          <span className="text-base font-extrabold text-accent sm:text-xl">
+   657→            {priceLabel(dish.price)}
+   658→            <span className="ml-1 text-[10px] font-semibold uppercase text-foreground/60 sm:text-xs">
+   659→              lei
+   660→            </span>
+   661→          </span>
+   662→          <button
+   663→            type="button"
+   664→            onClick={onOpen}
+   665→            className="inline-flex min-h-9 items-center justify-center rounded-xl bg-secondary px-3 text-xs font-bold text-foreground/85 transition-colors hover:bg-primary hover:text-primary-foreground active:scale-95 sm:min-h-11 sm:px-5 sm:text-sm"
+   666→            aria-label={`Detalii și comandă: ${dish.name}`}
+   667→          >
+   668→            Îl vreau
+   669→          </button>
+   670→        </div>
+   671→      </div>
+   672→    </motion.article>
+   673→  );
+   674→}
+   675→
