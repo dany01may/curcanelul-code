@@ -70,15 +70,36 @@ function imageResponse(image: ImagePayload): NextResponse {
 }
 
 /**
+ * Extractează id-ul imaginii din cerere: query `?id=` sau, în lipsă, din
+ * PATH-ul URL-ului original. Cea din urmă este esențială: middleware-ul
+ * rescrie /api/images/<id> către această rută doar la nivel de RUTARE,
+ * dar handler-ul vede URL-ul original (comportament Next 16), deci id-ul
+ * trebuie citit din cale.
+ */
+function extractImageId(request: Request): string | null {
+  const url = new URL(request.url);
+
+  const fromQuery = url.searchParams.get("id");
+  if (fromQuery && /^[A-Za-z0-9_-]+$/.test(fromQuery)) return fromQuery;
+
+  const parts = url.pathname.split("/").filter(Boolean); // ["api","images","<id>"]
+  if (parts.length === 3 && parts[0] === "api" && parts[1] === "images") {
+    const fromPath = parts[2];
+    if (/^[A-Za-z0-9_-]+$/.test(fromPath)) return fromPath;
+  }
+  return null;
+}
+
+/**
  * GET /api/images?id=<id> — servește o imagine FĂRĂ segment dinamic.
  * Alternativă robustă la /api/images/[id]: nu depinde de includerea rutelor
  * dinamice în build-ul de producție (Turbopack/standalone pe Vercel).
+ * Acceptă și cererile rescrise de middleware de la /api/images/<id>.
  */
 export async function GET(request: Request) {
   try {
-    const url = new URL(request.url);
-    const id = url.searchParams.get("id") || "";
-    if (!/^[A-Za-z0-9_-]+$/.test(id)) {
+    const id = extractImageId(request);
+    if (!id) {
       return new NextResponse("Imaginea nu a fost găsită.", { status: 404 });
     }
     const image = await findImage(id);
@@ -141,11 +162,13 @@ export async function POST(request: Request) {
       data: record.data,
     });
 
-    // URL fără segment dinamic — funcționează garantat și pe Vercel.
+    // URL în format cale — compatibil cu next/image (fără query string).
+    // Pe Vercel este servit prin middleware-ul care rescrie /api/images/<id>
+    // către /api/images?id=<id>; local funcționează direct prin ruta [id].
     return NextResponse.json({
       ok: true,
       id: record.id,
-      url: `/api/images?id=${record.id}`,
+      url: `/api/images/${record.id}`,
     });
   } catch {
     return NextResponse.json(
