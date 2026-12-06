@@ -37,7 +37,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const blob = await put(file.name, file,{access:"private")};
+    const blob = await put(file.name, file, { access: 'private'});
 
     // Salvare PERMANENTĂ: imaginea se pune și în copia de rezervă de pe disc
     // (data/images-snapshot.json), ca să poată fi recuperată dacă DB se pierde.
