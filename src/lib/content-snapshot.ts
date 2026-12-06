@@ -2,11 +2,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { db } from "@/lib/db";
 import { CONTENT_KEYS } from "@/lib/site-content";
+// Fallback „bundled”: pe Vercel filesystem-ul deployment-ului este read-only și
+// folderul `data/` poate să nu fie inclus în pachetul funcțiilor serverless.
+// JSON-urile importate la build sunt mereu prezente în bundle, deci citirea
+// copiei de rezervă (și replantarea conținutului) funcționează garantat.
+import bundledContentSnapshot from "../../data/content-snapshot.json";
+import bundledImagesSnapshot from "../../data/images-snapshot.json";
 
 /**
  * Strat de salvare PERMANENTĂ a conținutului editat din dashboard.
  *
- * Pe lângă baza de date SQLite (sursa principală de adevăr), fiecare salvare
+ * Pe lângă baza de date (sursa principală de adevăr), fiecare salvare
  * scrie o copie de rezervă pe disc, în folderul `data/` al proiectului:
  *   - data/content-snapshot.json  → toate secțiunile editabile (text, meniu, galerie...)
  *   - data/images-snapshot.json   → imaginile urcate din dashboard (base64)
@@ -58,7 +64,10 @@ function writeJsonFileAtomic(file: string, value: unknown): boolean {
 
 /** Copia de rezervă a conținutului (secțiuni editabile). */
 export function readContentSnapshot(): Record<string, unknown> {
-  return readJsonMap(CONTENT_SNAPSHOT_FILE);
+  const fromDisk = readJsonMap(CONTENT_SNAPSHOT_FILE);
+  if (Object.keys(fromDisk).length > 0) return fromDisk;
+  // Fallback: copia inclusă în bundle la build (garantată pe Vercel).
+  return bundledContentSnapshot as unknown as Record<string, unknown>;
 }
 
 /** Rescrie complet copia de rezervă din DB (apelat după fiecare salvare). */
@@ -87,7 +96,11 @@ export async function rebuildContentSnapshot(): Promise<boolean> {
 
 /** Copia de rezervă a imaginilor urcate din dashboard. */
 export function readImagesSnapshot(): Record<string, SnapshotImage> {
-  const raw = readJsonMap(IMAGES_SNAPSHOT_FILE);
+  let raw = readJsonMap(IMAGES_SNAPSHOT_FILE);
+  if (Object.keys(raw).length === 0) {
+    // Fallback: copia inclusă în bundle la build (garantată pe Vercel).
+    raw = bundledImagesSnapshot as unknown as Record<string, unknown>;
+  }
   const out: Record<string, SnapshotImage> = {};
   for (const [id, value] of Object.entries(raw)) {
     if (value !== null && typeof value === "object" && !Array.isArray(value)) {

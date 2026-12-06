@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { isAuthenticated } from "@/lib/auth";
 import { getSiteContent } from "@/lib/content-server";
 import { rebuildContentSnapshot } from "@/lib/content-snapshot";
+import { withDbRetry } from "@/lib/db-schema";
 import { normalizeSection } from "@/lib/content-normalize";
 import { CONTENT_KEYS, type ContentKey } from "@/lib/site-content";
 
@@ -49,11 +50,16 @@ export async function PUT(request: Request) {
     // nu poată niciodată să strice randarea paginii publice.
     const normalized = normalizeSection(key as ContentKey, value);
 
-    await db.setting.upsert({
-      where: { key },
-      update: { value: JSON.stringify(normalized) },
-      create: { key, value: JSON.stringify(normalized) },
-    });
+    // cuDbRetry: dacă baza de date e nouă și tabelele lipsesc (ex. prima
+    // rulare pe Postgres creat pe Vercel), tabelele se creează automat și
+    // salvarea se reîncearcă — editările rămân salvate definitiv.
+    await withDbRetry(() =>
+      db.setting.upsert({
+        where: { key },
+        update: { value: JSON.stringify(normalized) },
+        create: { key, value: JSON.stringify(normalized) },
+      })
+    );
 
     // Salvare PERMANENTĂ: după fiecare editare rescriem și copia de rezervă
     // de pe disc (data/content-snapshot.json). Dacă DB s-ar pierde vreodată,
@@ -64,7 +70,11 @@ export async function PUT(request: Request) {
     return NextResponse.json({ ok: true, value: normalized });
   } catch {
     return NextResponse.json(
-      { ok: false, error: "Salvarea a eșuat." },
+      {
+        ok: false,
+        error:
+          "Salvarea a eșuat. Baza de date nu a putut fi scrisă momentan — încearcă din nou în câteva secunde.",
+      },
       { status: 500 }
     );
   }

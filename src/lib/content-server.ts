@@ -1,6 +1,7 @@
 import { db } from "@/lib/db";
 import { normalizeSection } from "@/lib/content-normalize";
 import { readContentSnapshot } from "@/lib/content-snapshot";
+import { withDbRetry } from "@/lib/db-schema";
 import {
   CONTENT_KEYS,
   DEFAULT_CONTENT,
@@ -19,7 +20,7 @@ function isRecordLike(value: unknown): value is Record<string, unknown> {
  * Citește conținutul site-ului și îl suprapune peste valorile implicite,
  * cu lanț de recuperare pe trei niveluri pentru fiecare secțiune:
  *   1. baza de date (sursa principală — cea mai recentă)
- *   2. copia de rezervă de pe disc (data/content-snapshot.json)
+ *   2. copia de rezervă (data/content-snapshot.json sau copia din bundle)
  *   3. conținutul implicit al site-ului
  *
  * Dacă DB pierde o secțiune (rând șters, corupt sau DB indisponibil), valoarea
@@ -36,9 +37,11 @@ export async function getSiteContent(): Promise<SiteContent> {
   // Valori valide din DB, după cheie
   const dbValues = new Map<string, string>();
   try {
-    const rows = await db.setting.findMany({
-      where: { key: { in: [...CONTENT_KEYS] } },
-    });
+    const rows = await withDbRetry(() =>
+      db.setting.findMany({
+        where: { key: { in: [...CONTENT_KEYS] } },
+      })
+    );
     for (const row of rows) {
       if (!(CONTENT_KEYS as readonly string[]).includes(row.key)) continue;
       dbValues.set(row.key, row.value);
@@ -76,16 +79,20 @@ export async function getSiteContent(): Promise<SiteContent> {
 
   // Auto-vindecare: secțiunile recuperate din snapshot sunt rescrise în DB,
   // cel mult o dată pe cheie în acest proces (evităm scrieri la fiecare cerere).
+  // Pe o bază de date nouă (ex. Postgres creat pe Vercel), acest pas replantează
+  // automat tot conținutul editat, deci site-ul publicat reia exact unde era.
   if (recovery.length > 0) {
     for (const item of recovery) {
       if (healedKeys.has(item.key)) continue;
       healedKeys.add(item.key);
       try {
-        await db.setting.upsert({
-          where: { key: item.key },
-          update: { value: JSON.stringify(item.value) },
-          create: { key: item.key, value: JSON.stringify(item.value) },
-        });
+        await withDbRetry(() =>
+          db.setting.upsert({
+            where: { key: item.key },
+            update: { value: JSON.stringify(item.value) },
+            create: { key: item.key, value: JSON.stringify(item.value) },
+          })
+        );
       } catch {
         // DB încă indisponibil — site-ul rulează pe snapshot până se repară
       }

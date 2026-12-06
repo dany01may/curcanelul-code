@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { readImagesSnapshot } from "@/lib/content-snapshot";
+import { withDbRetry } from "@/lib/db-schema";
 
 /** Imagini deja încercate de auto-recuperare în acest proces. */
 const healedImageIds = new Set<string>();
@@ -13,7 +14,7 @@ interface ImagePayload {
 
 /** GET /api/images/[id] — servește o imagine urcată din dashboard.
  *
- *  Lanț de recuperare: DB → copia de rezervă de pe disc (data/images-snapshot.json).
+ *  Lanț de recuperare: DB → copia de rezervă (data/images-snapshot.json sau bundle).
  *  Dacă imaginea a dispărut din DB, este servită din backup ȘI rescrisă
  *  automat în DB (auto-vindecare), astfel încât imaginile din dashboard
  *  rămân pe site definitiv.
@@ -29,7 +30,9 @@ export async function GET(
 
     // 1) DB — sursa principală
     try {
-      const record = await db.uploadedImage.findUnique({ where: { id } });
+      const record = await withDbRetry(() =>
+        db.uploadedImage.findUnique({ where: { id } })
+      );
       if (record) {
         image = { filename: record.filename, mimeType: record.mimeType, data: record.data };
       }
@@ -37,7 +40,7 @@ export async function GET(
       // DB indisponibil — trecem pe backup
     }
 
-    // 2) Backup de pe disc + auto-vindecare (rescriere în DB)
+    // 2) Backup + auto-vindecare (rescriere în DB)
     if (!image) {
       const snapshotImage = readImagesSnapshot()[id];
       if (snapshotImage) {
