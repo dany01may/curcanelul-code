@@ -3,6 +3,11 @@ import { db } from "@/lib/db";
 import { readImagesSnapshot } from "@/lib/content-snapshot";
 import { withDbRetry } from "@/lib/db-schema";
 
+// Ruta este dinamică (parametrul id variază); forțăm rularea dinamică astfel
+// încât build-ul de producție (Turbopack/standalone) să includă garantat ruta.
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+
 /** Imagini deja încercate de auto-recuperare în acest proces. */
 const healedImageIds = new Set<string>();
 
@@ -14,7 +19,7 @@ interface ImagePayload {
 
 /** GET /api/images/[id] — servește o imagine urcată din dashboard.
  *
- *  Lanț de recuperare: DB → copia de rezervă (data/images-snapshot.json sau bundle).
+ *  Lanț de recuperare: DB → copia de rezervă de pe disc (data/images-snapshot.json).
  *  Dacă imaginea a dispărut din DB, este servită din backup ȘI rescrisă
  *  automat în DB (auto-vindecare), astfel încât imaginile din dashboard
  *  rămân pe site definitiv.
@@ -40,7 +45,7 @@ export async function GET(
       // DB indisponibil — trecem pe backup
     }
 
-    // 2) Backup + auto-vindecare (rescriere în DB)
+    // 2) Backup de pe disc + auto-vindecare (rescriere în DB)
     if (!image) {
       const snapshotImage = readImagesSnapshot()[id];
       if (snapshotImage) {
