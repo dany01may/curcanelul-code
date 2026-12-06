@@ -1,3 +1,4 @@
+import { put } from  "@vercel/blob";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { isAuthenticated } from "@/lib/auth";
@@ -36,14 +37,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const buffer = Buffer.from(await file.arrayBuffer());
-    const record = await db.uploadedImage.create({
-      data: {
-        filename: file.name || "imagine",
-        mimeType: file.type,
-        data: buffer.toString("base64"),
-      },
-    });
+    const blob = await put(file.name, file,{access:"private")};
 
     // Salvare PERMANENTĂ: imaginea se pune și în copia de rezervă de pe disc
     // (data/images-snapshot.json), ca să poată fi recuperată dacă DB se pierde.
